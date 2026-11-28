@@ -227,7 +227,6 @@ export async function pushDay(id, key, rec) {
 /** 여러 날을 한 번의 쓰기로 올린다(기존 사진 한꺼번에) */
 export async function pushDays(id, key, recs, onProgress) {
   const body = {};
-  let updates = 0;
   let bytes = 0;
   let total = 0;
   for (const rec of recs) {
@@ -235,11 +234,10 @@ export async function pushDays(id, key, recs, onProgress) {
     onProgress?.(++total, recs.length);
     const { key: dk, payload, bytes: b } = await buildDayPayload(rec);
     body[`days/${dk}`] = await seal(key, payload);
-    updates = Math.max(updates, payload.updatedAt);
     bytes += b;
   }
   if (!Object.keys(body).length) return { count: 0, bytes: 0 };
-  await req(`${albumApi(id)}.json`, patchWrite({ ...body, updatedAt: Math.max(updates, Date.now()) }), 90000);
+  await req(`${albumApi(id)}.json`, patchWrite(body), 90000);
   return { count: Object.keys(body).length, bytes };
 }
 
