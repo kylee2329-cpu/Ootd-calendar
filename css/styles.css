@@ -83,6 +83,35 @@ img{display:block;max-width:100%}
 }
 .ghost-btn:hover{background:#fff;border-color:rgba(23,22,26,.24)}
 
+/* 가족 공유 버튼 */
+.share-btn{
+  height:34px;padding:0 12px;border-radius:11px;
+  display:inline-flex;align-items:center;gap:5px;
+  font-size:12.5px;font-weight:650;letter-spacing:-.01em;
+  border:1px solid rgba(23,22,26,.14);color:var(--ink);
+  background:rgba(255,255,255,.6);
+  transition:background .15s, border-color .15s, color .15s;
+  white-space:nowrap;
+}
+.share-btn:hover{background:#fff;border-color:rgba(23,22,26,.26)}
+.share-btn.on{background:var(--ink);border-color:var(--ink);color:#fff}
+.sync-live{
+  display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;
+  height:22px;padding:0 9px;border-radius:99px;
+  font-size:10.5px;font-weight:700;letter-spacing:-.01em;
+  color:#3c7a53;background:rgba(76,160,110,.13);
+  transition:color .2s, background .2s;
+}
+.sync-live[hidden]{display:none}
+.sync-live i{
+  width:6px;height:6px;border-radius:50%;background:#4ca06e;
+  box-shadow:0 0 0 0 rgba(76,160,110,.5);
+  animation:pulse 2.4s infinite;
+}
+.sync-live.fresh{color:#fff;background:#4ca06e}
+.sync-live.fresh i{background:#fff;animation:none}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(76,160,110,.45)}70%{box-shadow:0 0 0 6px rgba(76,160,110,0)}100%{box-shadow:0 0 0 0 rgba(76,160,110,0)}}
+
 /* ---------- install banner ---------- */
 .install-banner{
   display:flex;align-items:center;gap:11px;
@@ -384,6 +413,55 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border:1px solid rgba
 .guide b{color:var(--ink)}
 .kbd{display:inline-block;padding:0 5px;border-radius:5px;background:#f2f0ec;font-size:12px}
 
+/* ---------- family share sheet ---------- */
+.share-card{
+  border:1px solid rgba(23,22,26,.09);
+  border-radius:15px;
+  background:#fbfaf8;
+  padding:13px 13px 12px;
+  margin:0 0 12px;
+}
+.share-card.rec{border-color:rgba(23,22,26,.28);background:#fff;box-shadow:0 6px 22px -18px rgba(0,0,0,.5)}
+.sc-head{display:flex;gap:9px;align-items:flex-start;margin-bottom:9px}
+.sc-emoji{font-size:17px;line-height:1.2}
+.sc-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.sc-text strong{font-size:13px;font-weight:700;letter-spacing:-.01em}
+.sc-text strong em{
+  font-style:normal;font-size:10px;font-weight:700;color:#fff;background:var(--ink);
+  padding:1px 6px;border-radius:99px;margin-left:5px;vertical-align:1px;
+}
+.sc-text span{font-size:11.5px;color:var(--ink-3);line-height:1.4}
+.sc-link{
+  width:100%;height:36px;padding:0 10px;border-radius:10px;
+  border:1px solid rgba(23,22,26,.12);background:#fff;
+  font-size:11.5px;color:var(--ink-2);letter-spacing:0;
+  text-overflow:ellipsis;
+}
+.sc-link:focus{outline:none;border-color:rgba(23,22,26,.4)}
+.sc-actions{display:flex;gap:7px;margin-top:8px}
+.sc-actions .btn{height:38px;font-size:12.5px;flex:1;padding:0 10px}
+.sc-actions .btn.primary{background:var(--ink);color:#fff}
+.share-card .btn.wide{height:38px;font-size:12.5px;margin-top:2px;background:#f2f0ec}
+.share-card .btn.wide:disabled{opacity:.6}
+.share-card .hint{margin-top:8px}
+
+/* ---------- 부모님 보기 전용 모드 ---------- */
+body.view-mode .bar-actions #btn-theme,
+body.view-mode .bar-actions #btn-settings,
+body.view-mode .bar-actions #btn-share,
+body.view-mode .toolbar #btn-preview,
+body.view-mode .toolbar #btn-today,
+body.view-mode .install-banner{display:none}
+body.view-mode .bar-title{font-weight:700}
+body.view-mode #stage-hint{opacity:.9}
+body.view-mode .poster{cursor:default}
+body.view-mode .sheet#editor,
+body.view-mode .sheet#settings,
+body.view-mode .sheet#share{display:none!important}
+body.view-mode .toolbar{justify-content:center}
+body.view-mode .tb-group:first-child{margin-right:auto}
+body.view-mode .tb-right{margin-left:auto}
+
 /* ---------- toast ---------- */
 .toast{
   position:fixed; z-index:60; left:50%; bottom:calc(84px + env(safe-area-inset-bottom));
@@ -402,6 +480,13 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border:1px solid rgba
 @media (max-width:520px){
   .bar-title{font-size:13.5px}
   .ghost-btn{display:none}
+  .share-btn{height:32px;padding:0 9px;font-size:12px}
+  .bar-actions{gap:3px}
+  .sync-live{font-size:10px;padding:0 7px;gap:4px}
+  body.view-mode .bar-title{max-width:34vw}
+  body.view-mode .ghost-btn{
+    display:inline-flex;height:32px;padding:0 10px;font-size:11.5px;
+  }
   .stage{padding-top:4px}
   .poster-shell{gap:10px;max-width:none}
   .poster{border-radius:4px}
@@ -419,6 +504,8 @@ input[type=range]::-moz-range-thumb{width:18px;height:18px;border:1px solid rgba
   .ed-preview{width:min(100%, 34dvh)}
 }
 @media (max-width:420px){
+  .share-btn-text{display:none}
+  .share-btn{width:34px;padding:0;justify-content:center;font-size:14px}
   .tb-btn{padding:0 10px}
   .tb-btn.primary{padding:0 12px;gap:5px}
   .tb-btn.primary svg{width:14px;height:14px}

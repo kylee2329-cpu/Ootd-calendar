@@ -1,7 +1,8 @@
 /* ===========================================================
    sw.js — 앱 셸은 캐시 우선, 누끼 엔진/모델은 처음 받은 뒤 캐시
+   Firebase RTDB(*.firebaseio.com)는 절대 캐시하지 않고 네트워크 직통
    =========================================================== */
-const VERSION = 'v1.0.0';
+const VERSION = 'v1.1.0';
 const SHELL_CACHE = `ootd-shell-${VERSION}`;
 const HEAVY_CACHE = `ootd-heavy-${VERSION}`;
 
@@ -10,6 +11,7 @@ const SHELL = [
   './index.html',
   './css/styles.css',
   './js/app.js',
+  './js/share.js',
   './js/poster.js',
   './js/cutout.js',
   './js/db.js',
@@ -39,12 +41,16 @@ self.addEventListener('activate', (event) => {
 });
 
 const isHeavy = (path) => /\/assets\/(lib|models)\//.test(path);
+// 실시간 공유(Firebase RTDB REST)는 캐시 금지 · 서비스워커가 손대지 않는다
+const isCloud = (url) => /(^|\.)firebaseio\.com$/i.test(url.hostname)
+  || /(^|\.)firebasedatabase\.app$/i.test(url.hostname);
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // 외부 요청은 건드리지 않는다
+  if (isCloud(url)) return; // 네트워크 직통
+  if (url.origin !== self.location.origin) return; // 그 밖의 외부 요청도 건드리지 않는다
 
   // 페이지 이동: 네트워크 우선, 실패하면 앱 셸
   if (req.mode === 'navigate') {

@@ -22,8 +22,12 @@
     <div class="bar-brand">
       <span class="dot"></span>
       <span class="bar-title">OOTD 누끼 캘린더</span>
+      <span class="sync-live" id="sync-live" hidden><i></i>실시간 공유</span>
     </div>
     <div class="bar-actions">
+      <button class="share-btn" id="btn-share" title="가족과 공유하기" aria-label="가족 공유">
+        <span aria-hidden="true">🔗</span><span class="share-btn-text">가족 공유</span>
+      </button>
       <button class="icon-btn" id="btn-theme" title="테마 바꾸기" aria-label="테마 바꾸기">
         <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>
       </button>
@@ -179,6 +183,12 @@
     </label>
 
     <div class="field">
+      <span>가족 공유</span>
+      <button class="btn wide" id="set-share">👨‍👩‍👧 가족 공유 설정 열기</button>
+      <p class="hint">부모님·배우자와 링크로 실시간 공유할 수 있어요.</p>
+    </div>
+
+    <div class="field">
       <span>백업</span>
       <div class="backup-row">
         <button class="btn" id="set-export">파일로 내보내기</button>
@@ -193,6 +203,77 @@
       <p class="hint" id="set-about">OOTD 누끼 캘린더 · v1.0 · 사진은 서버로 전송되지 않고 이 브라우저 안에서만 처리됩니다.</p>
     </div>
   </div>
+</section>
+
+<!-- ============ 가족 공유 시트 ============ -->
+<section class="sheet" id="share" hidden aria-labelledby="sh-title" role="dialog" aria-modal="true">
+  <header class="sheet-head">
+    <div>
+      <h2 id="sh-title">👨‍👩‍👧 가족 공유</h2>
+      <p class="sheet-sub">부모님·배우자와 이 달력을 실시간으로 함께 봐요</p>
+    </div>
+    <button class="icon-btn sheet-x" data-close="share" aria-label="닫기">✕</button>
+  </header>
+  <div class="sheet-body">
+    <label class="switch field-switch">
+      <input type="checkbox" id="sh-on">
+      <span class="switch-track"><i></i></span>
+      <span class="switch-text">가족과 실시간 공유</span>
+    </label>
+
+    <div id="sh-off-body">
+      <p class="hint">켜면 링크 두 개가 만들어져요. 부모님은 <b>보기 전용</b>으로, 배우자는 <b>함께 올리기</b>로 같은 달력을 봐요. 이 폰의 원본 사진은 그대로 남고, 공유방에는 보기용으로 줄인 사본만 올라가요.</p>
+    </div>
+
+    <div id="sh-on-body" hidden>
+      <div class="share-card rec">
+        <div class="sc-head">
+          <span class="sc-emoji">👀</span>
+          <div class="sc-text">
+            <strong>부모님 보기 전용 링크 <em>추천</em></strong>
+            <span>편집·삭제 없이 보기만 · 카톡으로 보내면 바로 열려요</span>
+          </div>
+        </div>
+        <input class="sc-link" id="sh-view-link" readonly aria-label="부모님 보기 전용 링크">
+        <div class="sc-actions">
+          <button class="btn primary" id="sh-copy-view">링크 복사</button>
+          <button class="btn" id="sh-open-view">미리보기</button>
+        </div>
+        <button class="btn wide" id="sh-native" hidden>카톡 등으로 보내기</button>
+      </div>
+
+      <div class="share-card">
+        <div class="sc-head">
+          <span class="sc-emoji">✏️</span>
+          <div class="sc-text">
+            <strong>함께 올리기 링크</strong>
+            <span>배우자 등 같이 사진을 올리는 가족용</span>
+          </div>
+        </div>
+        <input class="sc-link" id="sh-edit-link" readonly aria-label="함께 올리기 링크">
+        <div class="sc-actions">
+          <button class="btn" id="sh-copy-edit">링크 복사</button>
+        </div>
+      </div>
+
+      <div class="share-card">
+        <div class="sc-head">
+          <span class="sc-emoji">📤</span>
+          <div class="sc-text">
+            <strong>기존 사진 올리기</strong>
+            <span>이 폰에 이미 넣어 둔 사진을 공유방에 한 번에 올려요</span>
+          </div>
+        </div>
+        <button class="btn wide" id="sh-sync-all">기존 사진 공유방에 올리기</button>
+        <p class="hint" id="sh-status">아직 올리지 않았어요</p>
+      </div>
+
+      <p class="hint">🔒 링크를 아는 사람만 열 수 있어요. 링크를 받은 사람은 PNG로 저장할 수 있어요.</p>
+    </div>
+  </div>
+  <footer class="sheet-foot">
+    <button class="btn" id="sh-close">닫기</button>
+  </footer>
 </section>
 
 <!-- ============ 설치 안내 시트 ============ -->

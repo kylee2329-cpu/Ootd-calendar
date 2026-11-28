@@ -70,6 +70,16 @@ export async function deleteDay(id) {
   return tx(STORE_DAYS, 'readwrite', (s) => s.delete(id));
 }
 
+export async function getDay(id) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(STORE_DAYS, 'readonly');
+    const req = t.objectStore(STORE_DAYS).get(id);
+    req.onsuccess = () => resolve(req.result || null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
 export async function allDays() {
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -92,6 +102,21 @@ export async function getSettings() {
 
 export async function putSettings(value) {
   return tx(STORE_META, 'readwrite', (s) => s.put({ k: 'settings', value }));
+}
+
+/** 설정 외 잡동사니(공유방 정보 등) */
+export async function getMeta(k) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(STORE_META, 'readonly');
+    const req = t.objectStore(STORE_META).get(k);
+    req.onsuccess = () => resolve(req.result?.value ?? null);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+export async function putMeta(k, value) {
+  return tx(STORE_META, 'readwrite', (s) => s.put({ k, value }));
 }
 
 const blobToDataUrl = (b) => new Promise((res, rej) => {

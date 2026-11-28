@@ -6,6 +6,7 @@ import {
   weeksInMonth, daysInMonth, firstWeekday, posterHeight,
 } from './poster.js';
 import * as db from './db.js';
+import * as cloud from './share.js';
 import { holidaysFor } from './holidays.js';
 import { preparePhoto, removeBackground, warmup } from './cutout.js';
 
@@ -31,6 +32,15 @@ const state = {
   editor: null, // { day, rec }
   deferredPrompt: null,
   busy: false,
+  // 가족 공유
+  albumId: null,
+  shareOn: false,
+  viewMode: false,
+  cloudSig: null,      // 마지막으로 받은 (설정+그 달) 서명 — 바뀌었을 때만 다시 그린다
+  cloudDays: null,     // 보기 화면: 마지막으로 받은 달 데이터
+  viewerError: null,   // 보기 화면 안내 문구(실패 등)
+  lastSyncAt: 0,
+  pending: new Set(),  // 못 올린 날짜 키 (오프라인 등) — 연결되면 다시 시도
 };
 
 const today = new Date();
@@ -38,13 +48,32 @@ const TODAY = { year: today.getFullYear(), month: today.getMonth() + 1, day: tod
 
 /* ────────────────────────── 초기화 ────────────────────────── */
 async function boot() {
+  const params = new URLSearchParams(location.search);
+  const albumParam = (params.get('album') || '').trim();
+
+  // 부모님 보기 전용 링크: 이 기기 저장소(IndexedDB)를 전혀 쓰지 않는다
+  if (albumParam && params.get('mode') === 'view') {
+    await bootViewer(albumParam);
+    return;
+  }
+
   const saved = await db.getSettings().catch(() => null);
   if (saved) state.settings = { ...DEFAULT_SETTINGS, ...saved };
   applyTheme(state.settings.theme);
 
   state.year = TODAY.year;
   state.month = TODAY.month;
-  await loadMonth(state.year, state.month);
+
+  const shareMeta = await db.getMeta('share').catch(() => null);
+  if (shareMeta?.albumId) {
+    state.albumId = shareMeta.albumId;
+    state.shareOn = !!shareMeta.on;
+  }
+  if (albumParam) {
+    await adoptAlbum(albumParam, shareMeta);
+  } else {
+    await loadMonth(state.year, state.month);
+  }
 
   bindEvents();
   render();
@@ -52,6 +81,9 @@ async function boot() {
 
   setupInstall();
   registerServiceWorker();
+  startCloudPolling();
+  bindShareSheet();
+  syncShareButton();
 
   // manifest 단축아이콘: ?action=save 로 열면 바로 PNG 저장
   if (new URLSearchParams(location.search).get('action') === 'save') {
@@ -76,6 +108,7 @@ function applyTheme(id) {
 
 /* ────────────────────────── 데이터 ────────────────────────── */
 async function loadMonth(year, month) {
+  if (state.viewMode) return loadViewerMonth(year, month);
   state.days = await db.getMonth(year, month);
   await syncImages();
 }
@@ -100,6 +133,270 @@ async function syncImages() {
 }
 
 const pickBlob = (rec) => (rec.mode === 'original' ? (rec.orig || rec.cut) : (rec.cut || rec.orig));
+
+/* ────────────────────────── 가족 공유 (클라우드) ────────────────────────── */
+const shareOn = () => !!(state.shareOn && state.albumId);
+const pad2 = (n) => String(n).padStart(2, '0');
+const dayKey = (rec) => `${rec.monthKey}-${pad2(rec.day)}`;
+
+let settingsPushTimer = null;
+function queueSettingsPush() {
+  if (!shareOn() || state.viewMode) return;
+  clearTimeout(settingsPushTimer);
+  settingsPushTimer = setTimeout(() => {
+    settingsPushTimer = null;
+    cloud.putSettings(state.albumId, state.settings)
+      .then(() => { state.lastSyncAt = Date.now(); })
+      .catch((e) => console.warn('공유 설정 전송 실패', e));
+  }, 700);
+}
+
+async function pushDayToCloud(rec) {
+  if (!shareOn() || state.viewMode) return;
+  const key = dayKey(rec);
+  try {
+    await cloud.pushDay(state.albumId, rec);
+    state.pending.delete(key);
+    state.lastSyncAt = Date.now();
+    setShareStatus();
+  } catch (e) {
+    console.warn('공유 전송 실패', e);
+    state.pending.add(key);
+    setShareStatus('오프라인 · 연결되면 다시 올릴게요');
+  }
+}
+
+async function removeDayFromCloud(rec) {
+  if (!shareOn() || state.viewMode) return;
+  try {
+    await cloud.removeDay(state.albumId, rec);
+    state.pending.delete(dayKey(rec));
+    state.lastSyncAt = Date.now();
+    setShareStatus();
+  } catch (e) {
+    console.warn('공유 삭제 전파 실패', e);
+    state.pending.add(dayKey(rec));
+  }
+}
+
+/** 오프라인 때 못 올린 날짜를 연결되면 다시 올린다 */
+async function flushPending() {
+  if (!shareOn() || state.viewMode || !state.pending.size) return;
+  for (const key of Array.from(state.pending)) {
+    const rec = await db.getDay(key).catch(() => null);
+    if (!rec) { state.pending.delete(key); continue; }
+    await pushDayToCloud(rec);
+  }
+}
+
+/** 원격 변경을 이 기기 기록에 합친다 (더 최근 것만) — 함께 올리기용 */
+async function mergeRemoteDays(daysObj) {
+  let changed = 0;
+  for (const [key, rec] of Object.entries(daysObj || {})) {
+    if (!rec) continue;
+    const cur = await db.getDay(key).catch(() => null);
+    if (rec.deleted) {
+      if (cur && (rec.updatedAt || 0) > (cur.updatedAt || 0)) {
+        await db.deleteDay(key);
+        changed++;
+      }
+      continue;
+    }
+    if (cur && (cur.updatedAt || 0) >= (rec.updatedAt || 0)) continue;
+    const [y, m] = key.split('-').map(Number);
+    const localRec = {
+      id: key,
+      monthKey: `${y}-${pad2(m)}`,
+      day: rec.day ?? Number(key.slice(8)),
+      memo: rec.memo || '',
+      scale: rec.scale ?? 1,
+      ox: rec.ox ?? 0,
+      oy: rec.oy ?? 0,
+      mode: rec.mode || 'cutout',
+      cut: rec.img ? await cloud.dataUrlToBlob(rec.img) : null,
+      orig: null,
+      updatedAt: rec.updatedAt || Date.now(),
+    };
+    await db.putDay(localRec);
+    changed++;
+  }
+  return changed;
+}
+
+/** 보기 전용: 달 데이터를 메모리만으로 구성 (IndexedDB 안 씀) */
+async function applyViewerDays(daysObj) {
+  const prevDays = state.days;
+  const prevImages = state.images;
+  const days = new Map();
+  const images = new Map();
+  for (const rec of Object.values(daysObj || {})) {
+    if (!rec || rec.deleted) continue;
+    days.set(rec.day, rec);
+    if (!rec.img) continue;
+    const old = prevDays?.get(rec.day);
+    if (old && old.img === rec.img && prevImages.has(rec.day)) {
+      images.set(rec.day, prevImages.get(rec.day)); // 바뀌지 않은 사진은 다시 디코드하지 않는다
+      continue;
+    }
+    try {
+      const bmp = await createImageBitmap(await cloud.dataUrlToBlob(rec.img));
+      bmp.__src = rec.img;
+      images.set(rec.day, bmp);
+    } catch { /* 깨진 사진은 건너뛴다 */ }
+  }
+  state.days = days;
+  state.images = images;
+  state.cloudDays = daysObj || {};
+}
+
+async function loadViewerMonth(year, month) {
+  const daysObj = await cloud.fetchMonth(state.albumId, year, month);
+  await applyViewerDays(daysObj);
+  state.cloudSig = JSON.stringify([state.cloudSettings, daysObj]);
+}
+
+/** 설정+그 달을 받아 바뀐 것만 반영. 보기·함께 올리기 공용 */
+async function refreshFromCloud({ force = false } = {}) {
+  if (!state.albumId || state.busy) return false;
+  try {
+    const [settings, daysObj] = await Promise.all([
+      cloud.fetchSettings(state.albumId),
+      cloud.fetchMonth(state.albumId, state.year, state.month),
+    ]);
+    const sig = JSON.stringify([settings, daysObj]);
+    if (!force && sig === state.cloudSig) return false;
+    state.cloudSig = sig;
+
+    let changed = false;
+    if (settings && settingsPushTimer === null) {
+      state.cloudSettings = settings;
+      const before = JSON.stringify(state.settings);
+      state.settings = { ...DEFAULT_SETTINGS, ...settings };
+      if (JSON.stringify(state.settings) !== before) {
+        applyTheme(state.settings.theme);
+        if (!state.viewMode) await db.putSettings(state.settings);
+        changed = true;
+      }
+    }
+
+    if (state.viewMode) {
+      await applyViewerDays(daysObj);
+      state.viewerError = null;
+      changed = true;
+    } else {
+      const n = await mergeRemoteDays(daysObj);
+      if (n) { changed = true; await loadMonth(state.year, state.month); }
+    }
+
+    if (changed) {
+      state.lastSyncAt = Date.now();
+      render();
+      updateMonthLabel();
+      flashSyncBadge();
+    }
+    return changed;
+  } catch (e) {
+    return false; // 네트워크 실패는 조용히 다음 주기에 맡긴다
+  }
+}
+
+let cloudTimer = null;
+function startCloudPolling() {
+  if (cloudTimer) return;
+  const tick = () => {
+    if (document.visibilityState !== 'visible' || !state.albumId) return;
+    if (state.viewMode) refreshFromCloud();
+    else { flushPending(); if (state.shareOn) refreshFromCloud(); }
+  };
+  cloudTimer = setInterval(tick, 10000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') tick();
+  });
+  window.addEventListener('online', () => { flushPending(); refreshFromCloud(); });
+}
+
+function flashSyncBadge() {
+  const el = $('#sync-live');
+  if (!el || el.hidden) return;
+  el.classList.add('fresh');
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.classList.remove('fresh'), 2200);
+}
+
+/* ────────────────────────── 보기 전용 부트 ────────────────────────── */
+async function bootViewer(albumId) {
+  state.viewMode = true;
+  state.albumId = albumId;
+  document.body.classList.add('view-mode');
+  document.title = '가족 OOTD 캘린더';
+  const barTitle = document.querySelector('.bar-title');
+  if (barTitle) barTitle.textContent = '가족 OOTD 캘린더';
+  const live = $('#sync-live');
+  if (live) live.hidden = false;
+
+  state.year = TODAY.year;
+  state.month = TODAY.month;
+
+  bindViewerEvents();
+  setupInstall();
+  registerServiceWorker();
+  startCloudPolling();
+
+  const hint = $('#stage-hint');
+  if (hint) hint.textContent = '가족 앨범을 불러오는 중…';
+
+  try {
+    const [settings, keys] = await Promise.all([
+      cloud.fetchSettings(albumId),
+      cloud.fetchDayKeys(albumId),
+    ]);
+    if (!settings && !keys) {
+      showViewerError('공유방을 찾을 수 없어요', '링크를 다시 확인해 주세요');
+      return;
+    }
+    state.cloudSettings = settings || null;
+    state.settings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+    applyTheme(state.settings.theme);
+
+    // 이번 달에 사진이 없으면 가장 최근 사진이 있는 달을 보여준다
+    const keysList = Object.keys(keys || {}).sort();
+    const thisMonth = `${TODAY.year}-${pad2(TODAY.month)}`;
+    if (keysList.length && !keysList.some((k) => k.startsWith(thisMonth))) {
+      const [y, m] = keysList[keysList.length - 1].slice(0, 7).split('-').map(Number);
+      state.year = y;
+      state.month = m;
+    }
+
+    await loadViewerMonth(state.year, state.month);
+    state.viewerError = null;
+    updateMonthLabel();
+    render();
+  } catch (e) {
+    console.error(e);
+    showViewerError('가족 앨범을 불러오지 못했어요', '인터넷 연결을 확인해 주세요');
+  }
+}
+
+function showViewerError(msg, tail = '') {
+  state.viewerError = tail ? `${msg} · ${tail}` : msg;
+  render();
+  toast(msg);
+}
+
+function bindViewerEvents() {
+  $('#prev').addEventListener('click', async () => { await goMonth(-1); });
+  $('#next').addEventListener('click', async () => { await goMonth(1); });
+  $('#btn-save').addEventListener('click', savePNG);
+  $('#backdrop').addEventListener('click', closeAllSheets);
+  $$('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet(b.dataset.close)));
+  window.addEventListener('resize', () => { resizeCanvas(); render(); });
+  if (document.fonts?.ready) document.fonts.ready.then(() => render());
+  document.addEventListener('keydown', (e) => {
+    if ($('.sheet:not([hidden])')) return;
+    if (e.key === 'ArrowLeft') goMonth(-1);
+    if (e.key === 'ArrowRight') goMonth(1);
+  });
+}
 
 /* ────────────────────────── 렌더 ────────────────────────── */
 const canvas = $('#poster-canvas');
@@ -139,7 +436,7 @@ function model() {
     settings: state.settings,
     holidays: holidaysFor(state.year, state.month),
     hover: state.hover,
-    preview: state.preview || state.busy,
+    preview: state.viewMode || state.preview || state.busy,
     today: TODAY,
   };
 }
@@ -152,9 +449,15 @@ function render() {
   posterEl.classList.toggle('has-photos', state.days.size > 0);
   const hint = $('#stage-hint');
   if (hint) {
-    hint.textContent = state.days.size
-      ? `${state.month}월에 ${state.days.size}장의 옷차림을 담았어요 · 눌러서 수정`
-      : '날짜를 눌러 그날의 옷차림 사진을 넣어보세요';
+    if (state.viewMode) {
+      hint.textContent = state.viewerError || (state.days.size
+        ? `${state.month}월 · 옷차림 ${state.days.size}장`
+        : '이 달에는 아직 사진이 없어요 · 위 ‹ › 로 다른 달을 볼 수 있어요');
+    } else {
+      hint.textContent = state.days.size
+        ? `${state.month}월에 ${state.days.size}장의 옷차림을 담았어요 · 눌러서 수정`
+        : '날짜를 눌러 그날의 옷차림 사진을 넣어보세요';
+    }
   }
 }
 
@@ -391,6 +694,7 @@ async function saveEditor() {
   toast(hasPhoto
     ? (rec.mode === 'cutout' ? '누끼 사진을 넣었어요' : '사진을 넣었어요')
     : '메모를 저장했어요');
+  if (shareOn()) pushDayToCloud(rec);
 }
 
 async function deleteEditor() {
@@ -404,6 +708,184 @@ async function deleteEditor() {
   closeSheet('editor');
   render();
   toast('지웠어요');
+  if (shareOn()) removeDayFromCloud(rec);
+}
+
+/* ────────────────────────── 가족 공유 시트 ────────────────────────── */
+
+/** `?album=` 함께 올리기 링크로 들어온 기기를 공유방에 연결한다 */
+async function adoptAlbum(albumId, shareMeta) {
+  const isNew = shareMeta?.albumId !== albumId;
+  let remote = null;
+  try {
+    remote = await cloud.fetchAlbum(albumId);
+  } catch (e) {
+    console.warn(e);
+    toast('공유방에 연결하지 못했어요 · 인터넷 연결을 확인해 주세요');
+  }
+
+  if (isNew && remote?.days) {
+    const local = await db.allDays().catch(() => []);
+    const remoteCount = Object.keys(remote.days).length;
+    if (local.length && remoteCount) {
+      const ok = confirm(
+        `이 기기에 이미 ${local.length}일치 기록이 있어요.\n` +
+        '가족 공유방의 기록과 합칠까요? (겹치는 날짜는 최근 것 사용)'
+      );
+      if (!ok) {
+        state.year = TODAY.year;
+        state.month = TODAY.month;
+        await loadMonth(state.year, state.month);
+        return;
+      }
+    }
+  }
+
+  state.albumId = albumId;
+  state.shareOn = true;
+  await db.putMeta('share', { albumId, on: true, joinedAt: Date.now() });
+
+  if (remote?.settings) {
+    state.settings = { ...DEFAULT_SETTINGS, ...remote.settings };
+    applyTheme(state.settings.theme);
+    await db.putSettings(state.settings);
+  }
+  if (remote?.days) await mergeRemoteDays(remote.days);
+
+  state.year = TODAY.year;
+  state.month = TODAY.month;
+  await loadMonth(state.year, state.month);
+  if (isNew) toast('가족 공유방에 연결했어요');
+}
+
+function syncShareButton() {
+  const btn = $('#btn-share');
+  if (!btn) return;
+  btn.classList.toggle('on', shareOn());
+  btn.title = shareOn() ? '가족 공유 켜짐' : '가족과 공유하기';
+}
+
+function setShareStatus(msg) {
+  const el = $('#sh-status');
+  if (!el) return;
+  if (msg) { el.textContent = msg; return; }
+  const at = state.lastSyncAt;
+  el.textContent = at
+    ? `마지막 동기화 ${new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' })}`
+    : '아직 올리지 않았어요';
+}
+
+function syncShareUI() {
+  const on = shareOn();
+  const sw = $('#sh-on');
+  if (sw) sw.checked = on;
+  $('#sh-on-body').hidden = !on;
+  $('#sh-off-body').hidden = on;
+  if (on) {
+    $('#sh-view-link').value = cloud.viewLink(state.albumId);
+    $('#sh-edit-link').value = cloud.editLink(state.albumId);
+  }
+  setShareStatus();
+  syncShareButton();
+}
+
+async function enableShare() {
+  if (!state.albumId) state.albumId = cloud.newAlbumId();
+  state.shareOn = true;
+  await db.putMeta('share', { albumId: state.albumId, on: true, createdAt: Date.now() });
+  syncShareUI();
+  try {
+    await cloud.ensureAlbum(state.albumId, state.settings);
+    state.lastSyncAt = Date.now();
+    toast('가족 공유를 켰어요 · 링크를 복사해 보내세요');
+  } catch (e) {
+    console.warn(e);
+    toast('공유방을 만들지 못했어요 · 인터넷 연결을 확인해 주세요');
+  }
+  setShareStatus();
+}
+
+async function disableShare() {
+  state.shareOn = false;
+  await db.putMeta('share', { albumId: state.albumId, on: false });
+  syncShareUI();
+  toast('공유를 껐어요 · 이미 보낸 링크는 열려 있어요');
+}
+
+async function copyLink(inputSel, okMsg) {
+  const input = $(inputSel);
+  const text = input?.value || '';
+  if (!text) return;
+  let ok = false;
+  try {
+    if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); ok = true; }
+  } catch { ok = false; }
+  if (!ok) {
+    try {
+      input.removeAttribute('readonly');
+      input.select();
+      input.setSelectionRange(0, text.length);
+      ok = document.execCommand('copy');
+      input.setAttribute('readonly', '');
+      input.blur();
+    } catch { ok = false; }
+  }
+  toast(ok ? okMsg : '복사하지 못했어요 · 링크를 길게 눌러 복사해 주세요');
+}
+
+async function syncAllToCloud() {
+  if (!shareOn()) return;
+  const btn = $('#sh-sync-all');
+  const recs = await db.allDays().catch(() => []);
+  const withPhoto = recs.filter((r) => pickBlob(r));
+  if (!withPhoto.length) { toast('이 기기에 올릴 사진이 없어요'); return; }
+  btn.disabled = true;
+  const label = btn.textContent;
+  try {
+    await cloud.putSettings(state.albumId, state.settings);
+    const { count, bytes } = await cloud.pushDays(state.albumId, withPhoto, (done, total) => {
+      btn.textContent = `올리는 중… ${done}/${total}`;
+    });
+    state.lastSyncAt = Date.now();
+    setShareStatus(`사진 ${count}장 · 약 ${Math.max(1, Math.round(bytes / 1024))}KB 올렸어요`);
+    toast(`가족 공유방에 사진 ${count}장을 올렸어요`);
+  } catch (e) {
+    console.warn(e);
+    setShareStatus('올리지 못했어요 · 잠시 뒤 다시 시도해 주세요');
+    toast('사진을 올리지 못했어요 · 인터넷 연결을 확인해 주세요');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = label;
+  }
+}
+
+function bindShareSheet() {
+  const btn = $('#btn-share');
+  if (btn) btn.addEventListener('click', () => { openSheet('share'); syncShareUI(); });
+  const btnSet = $('#set-share');
+  if (btnSet) btnSet.addEventListener('click', () => { closeSheet('settings'); openSheet('share'); syncShareUI(); });
+
+  $('#sh-on').addEventListener('change', async (e) => {
+    if (e.target.checked) await enableShare();
+    else await disableShare();
+  });
+  $('#sh-copy-view').addEventListener('click', () => copyLink('#sh-view-link', '👀 부모님 보기 전용 링크를 복사했어요'));
+  $('#sh-copy-edit').addEventListener('click', () => copyLink('#sh-edit-link', '✏️ 함께 올리기 링크를 복사했어요'));
+  $('#sh-open-view').addEventListener('click', () => {
+    if (state.albumId) window.open(cloud.viewLink(state.albumId), '_blank', 'noopener');
+  });
+  $('#sh-sync-all').addEventListener('click', syncAllToCloud);
+  $('#sh-close').addEventListener('click', () => closeSheet('share'));
+  if (navigator.share && $('#sh-native')) {
+    $('#sh-native').hidden = false;
+    $('#sh-native').addEventListener('click', () => {
+      navigator.share({
+        title: '우리 가족 OOTD 캘린더',
+        text: '우리 가족 옷차림 달력이에요. 링크를 누르면 바로 보여요.',
+        url: cloud.viewLink(state.albumId),
+      }).catch(() => {});
+    });
+  }
 }
 
 /* ────────────────────────── 시트 열고 닫기 ────────────────────────── */
@@ -454,6 +936,7 @@ function renderThemeChips() {
     b.addEventListener('click', async () => {
       applyTheme(t.id);
       await db.putSettings(state.settings);
+      queueSettingsPush();
       renderThemeChips();
       render();
     });
@@ -465,6 +948,7 @@ async function saveSettings(patch) {
   state.settings = { ...state.settings, ...patch };
   await db.putSettings(state.settings);
   render();
+  queueSettingsPush();
 }
 
 /* ────────────────────────── PNG 저장 ────────────────────────── */
@@ -477,7 +961,7 @@ async function savePNG() {
   state.busy = true;
   render();
   try {
-    await syncImages();
+    if (!state.viewMode) await syncImages();
     const blob = await renderPosterBlob(model());
     if (!blob) throw new Error('이미지를 만들지 못했어요');
     const name = `OOTD-${state.year}-${String(state.month).padStart(2, '0')}.png`;
@@ -595,6 +1079,7 @@ function bindEvents() {
     const next = ids[(ids.indexOf(state.settings.theme) + 1) % ids.length];
     applyTheme(next);
     await db.putSettings(state.settings);
+    queueSettingsPush();
     render();
     toast(`${THEMES[next].name} 테마`);
   });
