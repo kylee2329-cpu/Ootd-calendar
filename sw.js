@@ -1,0 +1,94 @@
+/* ===========================================================
+   sw.js — 앱 셸은 캐시 우선, 누끼 엔진/모델은 처음 받은 뒤 캐시
+   =========================================================== */
+const VERSION = 'v1.0.0';
+const SHELL_CACHE = `ootd-shell-${VERSION}`;
+const HEAVY_CACHE = `ootd-heavy-${VERSION}`;
+
+const SHELL = [
+  './',
+  './index.html',
+  './css/styles.css',
+  './js/app.js',
+  './js/poster.js',
+  './js/cutout.js',
+  './js/db.js',
+  './js/holidays.js',
+  './manifest.webmanifest',
+  './assets/icon-192.png',
+  './assets/icon-512.png',
+  './assets/favicon.png',
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(SHELL_CACHE);
+    await Promise.all(SHELL.map((url) => cache.add(url).catch(() => {})));
+    self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys
+      .filter((k) => k.startsWith('ootd-') && k !== SHELL_CACHE && k !== HEAVY_CACHE)
+      .map((k) => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
+
+const isHeavy = (path) => /\/assets\/(lib|models)\//.test(path);
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return; // 외부 요청은 건드리지 않는다
+
+  // 페이지 이동: 네트워크 우선, 실패하면 앱 셸
+  if (req.mode === 'navigate') {
+    event.respondWith((async () => {
+      try {
+        const fresh = await fetch(req);
+        const cache = await caches.open(SHELL_CACHE);
+        cache.put('./index.html', fresh.clone()).catch(() => {});
+        return fresh;
+      } catch {
+        const cache = await caches.open(SHELL_CACHE);
+        return (await cache.match('./index.html')) || (await cache.match('./')) || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // 누끼 엔진(wasm) · 모델: 캐시 우선 (한 번 받으면 오프라인에서도)
+  if (isHeavy(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(HEAVY_CACHE);
+      const hit = await cache.match(req);
+      if (hit) return hit;
+      try {
+        const res = await fetch(req);
+        if (res.ok) cache.put(req, res.clone()).catch(() => {});
+        return res;
+      } catch (e) {
+        return hit || Response.error();
+      }
+    })());
+    return;
+  }
+
+  // 그 밖의 같은 출처 자원: 캐시 우선 + 백그라운드 갱신
+  event.respondWith((async () => {
+    const cache = await caches.open(SHELL_CACHE);
+    const hit = await cache.match(req);
+    const network = fetch(req).then((res) => {
+      if (res.ok) cache.put(req, res.clone()).catch(() => {});
+      return res;
+    }).catch(() => null);
+    if (hit) { network; return hit; }
+    const res = await network;
+    return res || Response.error();
+  })());
+});

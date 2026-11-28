@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>OOTD 누끼 캘린더</title>
+<meta name="description" content="매일의 옷차림을 누끼 사진으로 담는 월간 OOTD 포스터 캘린더. 사진을 넣고 PNG로 저장하세요.">
+<meta name="theme-color" content="#faf7f2">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="icon" href="./assets/favicon.png" sizes="any">
+<link rel="apple-touch-icon" href="./assets/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="OOTD 캘린더">
+<link rel="stylesheet" href="./css/styles.css">
+</head>
+<body data-theme="classic">
+
+<div class="app" id="app">
+  <header class="bar">
+    <div class="bar-brand">
+      <span class="dot"></span>
+      <span class="bar-title">OOTD 누끼 캘린더</span>
+    </div>
+    <div class="bar-actions">
+      <button class="icon-btn" id="btn-theme" title="테마 바꾸기" aria-label="테마 바꾸기">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></svg>
+      </button>
+      <button class="icon-btn" id="btn-settings" title="설정" aria-label="설정">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M18.5 5.5l-1.7 1.7M7.2 16.8l-1.7 1.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+      </button>
+      <button class="ghost-btn" id="btn-install">홈 화면에 추가</button>
+    </div>
+  </header>
+
+  <div class="install-banner" id="install-banner" hidden>
+    <span class="ib-emoji">📲</span>
+    <div class="ib-text">
+      <strong>홈 화면에 추가하면 앱처럼 열려요</strong>
+      <span>한 번 저장하면 인터넷 없이도 사진이 그대로 남아요</span>
+    </div>
+    <button class="ib-btn" id="ib-how">방법 보기</button>
+    <button class="ib-close" id="ib-close" aria-label="닫기">✕</button>
+  </div>
+
+  <main class="stage" id="stage">
+    <div class="poster-shell">
+      <div class="poster" id="poster">
+        <canvas id="poster-canvas" aria-label="OOTD 월간 캘린더 포스터"></canvas>
+      </div>
+      <p class="stage-hint" id="stage-hint">날짜를 눌러 그날의 옷차림 사진을 넣어보세요</p>
+    </div>
+  </main>
+
+  <nav class="toolbar" id="toolbar">
+    <div class="tb-group">
+      <button class="tb-btn tb-arrow" id="prev" aria-label="이전 달">‹</button>
+      <button class="tb-month" id="month-label" title="이번 달로">2026. 11</button>
+      <button class="tb-btn tb-arrow" id="next" aria-label="다음 달">›</button>
+    </div>
+    <div class="tb-group tb-right">
+      <button class="tb-btn" id="btn-today">오늘</button>
+      <button class="tb-btn" id="btn-preview">미리보기</button>
+      <button class="tb-btn primary" id="btn-save">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        PNG 저장
+      </button>
+    </div>
+  </nav>
+</div>
+
+<!-- ============ 편집 시트 ============ -->
+<div class="backdrop" id="backdrop" hidden></div>
+
+<section class="sheet" id="editor" hidden aria-labelledby="ed-title" role="dialog" aria-modal="true">
+  <header class="sheet-head">
+    <div>
+      <h2 id="ed-title">11월 5일</h2>
+      <p class="sheet-sub" id="ed-sub">사진을 고르면 배경을 자동으로 지워드려요</p>
+    </div>
+    <button class="icon-btn sheet-x" data-close="editor" aria-label="닫기">✕</button>
+  </header>
+
+  <div class="sheet-body">
+    <div class="ed-preview" id="ed-preview">
+      <div class="ed-checker"></div>
+      <img class="ed-img" id="ed-img" alt="" hidden>
+      <div class="ed-ph" id="ed-ph">
+        <span class="ed-ph-icon">＋</span>
+        <span>사진 추가</span>
+      </div>
+      <div class="ed-progress" id="ed-progress" hidden>
+        <div class="ed-progress-bar"><i id="ed-progress-fill"></i></div>
+        <span id="ed-progress-label">누끼 따는 중…</span>
+      </div>
+      <button class="ed-repick" id="ed-repick" hidden>사진 바꾸기</button>
+    </div>
+
+    <div class="ed-row ed-toggles">
+      <label class="switch">
+        <input type="checkbox" id="ed-original">
+        <span class="switch-track"><i></i></span>
+        <span class="switch-text">배경 유지(원본)</span>
+      </label>
+      <button class="link-btn" id="ed-recut" hidden>누끼 다시 따기</button>
+    </div>
+
+    <div class="ed-sliders">
+      <div class="slider-row">
+        <label for="ed-scale">크기</label>
+        <input type="range" id="ed-scale" min="40" max="220" step="1" value="100">
+        <output id="ed-scale-out">100%</output>
+      </div>
+      <div class="slider-row">
+        <label for="ed-ox">좌우</label>
+        <input type="range" id="ed-ox" min="-50" max="50" step="1" value="0">
+        <output id="ed-ox-out">0</output>
+      </div>
+      <div class="slider-row">
+        <label for="ed-oy">상하</label>
+        <input type="range" id="ed-oy" min="-50" max="50" step="1" value="0">
+        <output id="ed-oy-out">0</output>
+      </div>
+    </div>
+
+    <div class="ed-memo">
+      <input id="ed-memo" maxlength="20" placeholder="한 줄 메모 (예: 등원룩)" autocomplete="off">
+      <div class="chips" id="ed-chips">
+        <button type="button">등원룩</button>
+        <button type="button">하원룩</button>
+        <button type="button">나들이</button>
+        <button type="button">주말룩</button>
+        <button type="button">운동복</button>
+      </div>
+    </div>
+
+    <input type="file" id="ed-file" accept="image/*" hidden>
+  </div>
+
+  <footer class="sheet-foot">
+    <button class="btn danger" id="ed-delete">삭제</button>
+    <button class="btn primary" id="ed-save">저장</button>
+  </footer>
+</section>
+
+<!-- ============ 설정 시트 ============ -->
+<section class="sheet" id="settings" hidden aria-labelledby="set-title" role="dialog" aria-modal="true">
+  <header class="sheet-head">
+    <div>
+      <h2 id="set-title">설정</h2>
+      <p class="sheet-sub">포스터 제목과 테마, 월 표기 방식을 바꿀 수 있어요</p>
+    </div>
+    <button class="icon-btn sheet-x" data-close="settings" aria-label="닫기">✕</button>
+  </header>
+  <div class="sheet-body">
+    <label class="field">
+      <span>포스터 제목</span>
+      <input id="set-title-input" maxlength="24" placeholder="Our OOTD">
+    </label>
+
+    <div class="field">
+      <span>테마</span>
+      <div class="theme-row" id="set-theme"></div>
+    </div>
+
+    <div class="field">
+      <span>월 표기</span>
+      <div class="seg" id="set-lang">
+        <button data-lang="en">November 2026</button>
+        <button data-lang="ko">2026년 11월</button>
+      </div>
+    </div>
+
+    <label class="switch field-switch">
+      <input type="checkbox" id="set-holidays" checked>
+      <span class="switch-track"><i></i></span>
+      <span class="switch-text">공휴일 표시</span>
+    </label>
+
+    <div class="field">
+      <span>백업</span>
+      <div class="backup-row">
+        <button class="btn" id="set-export">파일로 내보내기</button>
+        <label class="btn" for="set-import-file">불러오기</label>
+        <input type="file" id="set-import-file" accept="application/json,.json" hidden>
+      </div>
+      <p class="hint">사진은 이 기기 브라우저에 저장돼요. 기기를 바꾸기 전에 내보내 두세요.</p>
+    </div>
+
+    <div class="field">
+      <span>앱 정보</span>
+      <p class="hint" id="set-about">OOTD 누끼 캘린더 · v1.0 · 사진은 서버로 전송되지 않고 이 브라우저 안에서만 처리됩니다.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ 설치 안내 시트 ============ -->
+<section class="sheet" id="install-guide" hidden aria-labelledby="ig-title" role="dialog" aria-modal="true">
+  <header class="sheet-head">
+    <div>
+      <h2 id="ig-title">홈 화면에 추가하기</h2>
+      <p class="sheet-sub">주소창 없는 앱처럼 열리고, 오프라인에서도 사진이 보여요</p>
+    </div>
+    <button class="icon-btn sheet-x" data-close="install-guide" aria-label="닫기">✕</button>
+  </header>
+  <div class="sheet-body">
+    <div class="guide" id="guide-android">
+      <h3>갤럭시 · 안드로이드 (Chrome)</h3>
+      <ol>
+        <li>오른쪽 위 <b>⋮</b> 메뉴를 눌러요</li>
+        <li><b>홈 화면에 추가</b> → <b>설치</b>를 선택해요</li>
+        <li>홈 화면의 <b>OOTD 캘린더</b> 아이콘으로 열어요</li>
+      </ol>
+      <button class="btn primary wide" id="ig-native" hidden>지금 설치하기</button>
+    </div>
+    <div class="guide" id="guide-ios">
+      <h3>아이폰 (Safari)</h3>
+      <ol>
+        <li>아래 <b>공유</b> 버튼 <span class="kbd">⬆︎</span> 을 눌러요</li>
+        <li><b>홈 화면에 추가</b>를 선택해요</li>
+        <li>오른쪽 위 <b>추가</b>를 눌러요</li>
+      </ol>
+    </div>
+    <p class="hint">설치 후에는 비행기 모드에서도 저장된 사진과 캘린더가 그대로 열려요. (누끼 엔진은 처음 한 번만 내려받아요)</p>
+  </div>
+</section>
+
+<div class="toast" id="toast" hidden></div>
+
+<script type="module" src="./js/app.js"></script>
+</body>
+</html>

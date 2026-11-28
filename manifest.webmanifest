@@ -1,0 +1,29 @@
+{
+  "name": "OOTD 누끼 캘린더 — 옷차림 포스터",
+  "short_name": "OOTD 캘린더",
+  "description": "매일의 옷차림을 누끼 사진으로 담아 한 달 포스터로 저장하는 캘린더. 사진은 기기 안에서만 처리됩니다.",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
+  "orientation": "portrait",
+  "background_color": "#f3efe8",
+  "theme_color": "#faf7f2",
+  "lang": "ko",
+  "dir": "ltr",
+  "categories": ["lifestyle", "photo", "productivity"],
+  "icons": [
+    { "src": "./assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./assets/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    {
+      "name": "이번 달 포스터 저장",
+      "short_name": "PNG 저장",
+      "url": "./?action=save",
+      "icons": [{ "src": "./assets/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
