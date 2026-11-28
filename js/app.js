@@ -34,6 +34,7 @@ const state = {
   busy: false,
   // 가족 공유
   albumId: null,
+  keyB64: null,        // 공유 열쇠(링크 #k=) · 이 기기 IndexedDB 에만 있다
   shareOn: false,
   viewMode: false,
   cloudSig: null,      // 마지막으로 받은 (설정+그 달) 서명 — 바뀌었을 때만 다시 그린다
@@ -50,10 +51,11 @@ const TODAY = { year: today.getFullYear(), month: today.getMonth() + 1, day: tod
 async function boot() {
   const params = new URLSearchParams(location.search);
   const albumParam = (params.get('album') || '').trim();
+  const linkKey = shareKeyFromHash();
 
   // 부모님 보기 전용 링크: 이 기기 저장소(IndexedDB)를 전혀 쓰지 않는다
   if (albumParam && params.get('mode') === 'view') {
-    await bootViewer(albumParam);
+    await bootViewer(albumParam, linkKey);
     return;
   }
 
@@ -67,10 +69,17 @@ async function boot() {
   const shareMeta = await db.getMeta('share').catch(() => null);
   if (shareMeta?.albumId) {
     state.albumId = shareMeta.albumId;
+    state.keyB64 = shareMeta.key || null;
     state.shareOn = !!shareMeta.on;
   }
   if (albumParam) {
-    await adoptAlbum(albumParam, shareMeta);
+    // 함께 올리기 링크에도 열쇠(#k=)가 붙어 있어야 한다
+    if (!linkKey) {
+      toast('비밀 열쇠가 포함된 전체 공유 링크로 열어주세요');
+      await loadMonth(state.year, state.month);
+    } else {
+      await adoptAlbum(albumParam, shareMeta, linkKey);
+    }
   } else {
     await loadMonth(state.year, state.month);
   }
@@ -84,6 +93,7 @@ async function boot() {
   startCloudPolling();
   bindShareSheet();
   syncShareButton();
+  maybeUpgradeShare();
 
   // manifest 단축아이콘: ?action=save 로 열면 바로 PNG 저장
   if (new URLSearchParams(location.search).get('action') === 'save') {
@@ -135,7 +145,13 @@ async function syncImages() {
 const pickBlob = (rec) => (rec.mode === 'original' ? (rec.orig || rec.cut) : (rec.cut || rec.orig));
 
 /* ────────────────────────── 가족 공유 (클라우드) ────────────────────────── */
-const shareOn = () => !!(state.shareOn && state.albumId);
+const shareOn = () => !!(state.shareOn && state.albumId && state.keyB64);
+
+/** 링크의 #k=<열쇠> 읽기 (프래그먼트는 서버로 전송되지 않는다) */
+function shareKeyFromHash() {
+  const m = /(?:^|[#&])k=([A-Za-z0-9_-]{20,})/.exec(location.hash || '');
+  return m ? m[1] : '';
+}
 const pad2 = (n) => String(n).padStart(2, '0');
 const dayKey = (rec) => `${rec.monthKey}-${pad2(rec.day)}`;
 
@@ -145,7 +161,7 @@ function queueSettingsPush() {
   clearTimeout(settingsPushTimer);
   settingsPushTimer = setTimeout(() => {
     settingsPushTimer = null;
-    cloud.putSettings(state.albumId, state.settings)
+    cloud.putSettings(state.albumId, state.keyB64, state.settings)
       .then(() => { state.lastSyncAt = Date.now(); })
       .catch((e) => console.warn('공유 설정 전송 실패', e));
   }, 700);
@@ -155,7 +171,7 @@ async function pushDayToCloud(rec) {
   if (!shareOn() || state.viewMode) return;
   const key = dayKey(rec);
   try {
-    await cloud.pushDay(state.albumId, rec);
+    await cloud.pushDay(state.albumId, state.keyB64, rec);
     state.pending.delete(key);
     state.lastSyncAt = Date.now();
     setShareStatus();
@@ -169,7 +185,7 @@ async function pushDayToCloud(rec) {
 async function removeDayFromCloud(rec) {
   if (!shareOn() || state.viewMode) return;
   try {
-    await cloud.removeDay(state.albumId, rec);
+    await cloud.removeDay(state.albumId, state.keyB64, rec);
     state.pending.delete(dayKey(rec));
     state.lastSyncAt = Date.now();
     setShareStatus();
@@ -250,19 +266,20 @@ async function applyViewerDays(daysObj) {
 }
 
 async function loadViewerMonth(year, month) {
-  const daysObj = await cloud.fetchMonth(state.albumId, year, month);
+  const daysObj = await cloud.fetchMonth(state.albumId, state.keyB64, year, month);
   await applyViewerDays(daysObj);
   state.cloudSig = JSON.stringify([state.cloudSettings, daysObj]);
 }
 
 /** 설정+그 달을 받아 바뀐 것만 반영. 보기·함께 올리기 공용 */
 async function refreshFromCloud({ force = false } = {}) {
-  if (!state.albumId || state.busy) return false;
+  if (!state.albumId || !state.keyB64 || state.busy) return false;
   try {
-    const [settings, daysObj] = await Promise.all([
-      cloud.fetchSettings(state.albumId),
-      cloud.fetchMonth(state.albumId, state.year, state.month),
+    const [meta, daysObj] = await Promise.all([
+      cloud.fetchMeta(state.albumId, state.keyB64),
+      cloud.fetchMonth(state.albumId, state.keyB64, state.year, state.month),
     ]);
+    const settings = meta?.settings || null;
     const sig = JSON.stringify([settings, daysObj]);
     if (!force && sig === state.cloudSig) return false;
     state.cloudSig = sig;
@@ -324,9 +341,10 @@ function flashSyncBadge() {
 }
 
 /* ────────────────────────── 보기 전용 부트 ────────────────────────── */
-async function bootViewer(albumId) {
+async function bootViewer(albumId, key) {
   state.viewMode = true;
   state.albumId = albumId;
+  state.keyB64 = key || null;
   document.body.classList.add('view-mode');
   document.title = '가족 OOTD 캘린더';
   const barTitle = document.querySelector('.bar-title');
@@ -343,18 +361,30 @@ async function bootViewer(albumId) {
   startCloudPolling();
 
   const hint = $('#stage-hint');
-  if (hint) hint.textContent = '가족 앨범을 불러오는 중…';
+  if (hint) hint.textContent = key ? '가족 앨범을 불러오는 중…' : '비밀 열쇠가 포함된 전체 공유 링크로 열어주세요';
+
+  // 열쇠가 없으면 아무것도 복호화하지 않고 안내만 보여준다
+  if (!key) {
+    showViewerError('비밀 열쇠가 포함된 전체 공유 링크로 열어주세요', '링크의 #k= 부분까지 모두 복사해 주세요');
+    return;
+  }
 
   try {
-    const [settings, keys] = await Promise.all([
-      cloud.fetchSettings(albumId),
-      cloud.fetchDayKeys(albumId),
+    const [rawMeta, keys] = await Promise.all([
+      cloud.fetchMetaRaw(albumId),
+      cloud.fetchDayKeys(albumId).catch(() => null),
     ]);
-    if (!settings && !keys) {
+    if (!rawMeta) {
       showViewerError('공유방을 찾을 수 없어요', '링크를 다시 확인해 주세요');
       return;
     }
-    state.cloudSettings = settings || null;
+    const meta = await cloud.decryptMeta(key, rawMeta);
+    if (!meta) {
+      showViewerError('비밀 열쇠가 포함된 전체 공유 링크로 열어주세요', '열쇠가 맞지 않아요 · 링크를 다시 복사해 주세요');
+      return;
+    }
+    const settings = meta.settings || null;
+    state.cloudSettings = settings;
     state.settings = { ...DEFAULT_SETTINGS, ...(settings || {}) };
     applyTheme(state.settings.theme);
 
@@ -714,13 +744,18 @@ async function deleteEditor() {
 /* ────────────────────────── 가족 공유 시트 ────────────────────────── */
 
 /** `?album=` 함께 올리기 링크로 들어온 기기를 공유방에 연결한다 */
-async function adoptAlbum(albumId, shareMeta) {
+async function adoptAlbum(albumId, shareMeta, key) {
   const isNew = shareMeta?.albumId !== albumId;
   let remote = null;
   try {
-    remote = await cloud.fetchAlbum(albumId);
+    remote = await cloud.fetchAlbum(albumId, key);
   } catch (e) {
     console.warn(e);
+    if (e?.code === 'key') {
+      toast('비밀 열쇠가 포함된 전체 공유 링크로 열어주세요');
+      await loadMonth(state.year, state.month);
+      return;
+    }
     toast('공유방에 연결하지 못했어요 · 인터넷 연결을 확인해 주세요');
   }
 
@@ -742,8 +777,9 @@ async function adoptAlbum(albumId, shareMeta) {
   }
 
   state.albumId = albumId;
+  state.keyB64 = key;
   state.shareOn = true;
-  await db.putMeta('share', { albumId, on: true, joinedAt: Date.now() });
+  await db.putMeta('share', { albumId, on: true, key, joinedAt: Date.now() });
 
   if (remote?.settings) {
     state.settings = { ...DEFAULT_SETTINGS, ...remote.settings };
@@ -756,6 +792,23 @@ async function adoptAlbum(albumId, shareMeta) {
   state.month = TODAY.month;
   await loadMonth(state.year, state.month);
   if (isNew) toast('가족 공유방에 연결했어요');
+}
+
+/** 예전(평문 공유) 방식으로 켜 둔 공유방을 암호 방식으로 다시 올린다 */
+async function maybeUpgradeShare() {
+  if (!state.shareOn || !state.albumId || state.keyB64) return;
+  try {
+    state.keyB64 = cloud.newShareKey();
+    await db.putMeta('share', { albumId: state.albumId, on: true, key: state.keyB64, createdAt: Date.now() });
+    await cloud.ensureAlbum(state.albumId, state.keyB64, state.settings);
+    const recs = (await db.allDays().catch(() => [])).filter((r) => pickBlob(r));
+    if (recs.length) await cloud.pushDays(state.albumId, state.keyB64, recs);
+    await cloud.putSettings(state.albumId, state.keyB64, state.settings);
+    syncShareUI();
+    toast('공유를 암호화 방식으로 다시 올렸어요 · 링크를 새로 보내주세요');
+  } catch (e) {
+    console.warn('공유 암호화 이전 실패', e);
+  }
 }
 
 function syncShareButton() {
@@ -782,8 +835,8 @@ function syncShareUI() {
   $('#sh-on-body').hidden = !on;
   $('#sh-off-body').hidden = on;
   if (on) {
-    $('#sh-view-link').value = cloud.viewLink(state.albumId);
-    $('#sh-edit-link').value = cloud.editLink(state.albumId);
+    $('#sh-view-link').value = cloud.viewLink(state.albumId, state.keyB64);
+    $('#sh-edit-link').value = cloud.editLink(state.albumId, state.keyB64);
   }
   setShareStatus();
   syncShareButton();
@@ -791,11 +844,13 @@ function syncShareUI() {
 
 async function enableShare() {
   if (!state.albumId) state.albumId = cloud.newAlbumId();
+  // 열쇠는 이 기기에만 저장되고 링크의 #k= 로만 가족에게 간다
+  if (!state.keyB64) state.keyB64 = cloud.newShareKey();
   state.shareOn = true;
-  await db.putMeta('share', { albumId: state.albumId, on: true, createdAt: Date.now() });
+  await db.putMeta('share', { albumId: state.albumId, on: true, key: state.keyB64, createdAt: Date.now() });
   syncShareUI();
   try {
-    await cloud.ensureAlbum(state.albumId, state.settings);
+    await cloud.ensureAlbum(state.albumId, state.keyB64, state.settings);
     state.lastSyncAt = Date.now();
     toast('가족 공유를 켰어요 · 링크를 복사해 보내세요');
   } catch (e) {
@@ -807,7 +862,7 @@ async function enableShare() {
 
 async function disableShare() {
   state.shareOn = false;
-  await db.putMeta('share', { albumId: state.albumId, on: false });
+  await db.putMeta('share', { albumId: state.albumId, on: false, key: state.keyB64 });
   syncShareUI();
   toast('공유를 껐어요 · 이미 보낸 링크는 열려 있어요');
 }
@@ -842,8 +897,8 @@ async function syncAllToCloud() {
   btn.disabled = true;
   const label = btn.textContent;
   try {
-    await cloud.putSettings(state.albumId, state.settings);
-    const { count, bytes } = await cloud.pushDays(state.albumId, withPhoto, (done, total) => {
+    await cloud.putSettings(state.albumId, state.keyB64, state.settings);
+    const { count, bytes } = await cloud.pushDays(state.albumId, state.keyB64, withPhoto, (done, total) => {
       btn.textContent = `올리는 중… ${done}/${total}`;
     });
     state.lastSyncAt = Date.now();
@@ -872,7 +927,7 @@ function bindShareSheet() {
   $('#sh-copy-view').addEventListener('click', () => copyLink('#sh-view-link', '👀 부모님 보기 전용 링크를 복사했어요'));
   $('#sh-copy-edit').addEventListener('click', () => copyLink('#sh-edit-link', '✏️ 함께 올리기 링크를 복사했어요'));
   $('#sh-open-view').addEventListener('click', () => {
-    if (state.albumId) window.open(cloud.viewLink(state.albumId), '_blank', 'noopener');
+    if (state.albumId) window.open(cloud.viewLink(state.albumId, state.keyB64), '_blank', 'noopener');
   });
   $('#sh-sync-all').addEventListener('click', syncAllToCloud);
   $('#sh-close').addEventListener('click', () => closeSheet('share'));
@@ -882,7 +937,7 @@ function bindShareSheet() {
       navigator.share({
         title: '우리 가족 OOTD 캘린더',
         text: '우리 가족 옷차림 달력이에요. 링크를 누르면 바로 보여요.',
-        url: cloud.viewLink(state.albumId),
+        url: cloud.viewLink(state.albumId, state.keyB64),
       }).catch(() => {});
     });
   }
