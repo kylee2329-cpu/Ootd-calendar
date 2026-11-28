@@ -2,7 +2,7 @@
    sw.js — 앱 셸은 캐시 우선, 누끼 엔진/모델은 처음 받은 뒤 캐시
    Firebase RTDB(*.firebaseio.com)는 절대 캐시하지 않고 네트워크 직통
    =========================================================== */
-const VERSION = 'v1.2.1';
+const VERSION = 'v1.2.2';
 const SHELL_CACHE = `ootd-shell-${VERSION}`;
 const HEAVY_CACHE = `ootd-heavy-${VERSION}`;
 
@@ -26,7 +26,13 @@ const SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(SHELL_CACHE);
-    await Promise.all(SHELL.map((url) => cache.add(url).catch(() => {})));
+    // HTTP 캐시(max-age)에 남은 옛 파일을 물지 않도록 캐시를 건너뛰고 받는다
+    await Promise.all(SHELL.map(async (url) => {
+      try {
+        const res = await fetch(new Request(url, { cache: 'reload' }));
+        if (res.ok) await cache.put(url, res);
+      } catch { /* 오프라인 설치 등은 건너뛴다 */ }
+    }));
     self.skipWaiting();
   })());
 });
