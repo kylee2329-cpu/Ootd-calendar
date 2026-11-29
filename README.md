@@ -12,7 +12,7 @@
 | --- | --- |
 | 포스터형 달력 | 큰 월 숫자 + 영문/한글 월 표기, 7열 그리드, 칸을 살짝 넘나드는 전신 누끼 |
 | 테마 | 클래식 화이트 · 웜 크림 · 파스텔 (우측 상단 ◐ 버튼으로 즉시 전환) |
-| 온디바이스 누끼 | MediaPipe `ImageSegmenter` + **DeepLab v3** 모델(2.8MB)을 앱에 내장. GPU 사용, 실패 시 CPU 자동 전환 |
+| 온디바이스 누끼 | **RMBG-1.4**(ISNet 알파 매팅, ONNX) + onnxruntime-web(WebAssembly)를 앱에 내장. 머리카락·옷 경계까지 매끈하게, 기기 안에서만 처리 |
 | 자동 크롭 | 누끼 후 인물 영역만 잘라 칸에 꽉 차게 배치 |
 | 미세 조정 | 크기(40~220%) · 좌우 · 상하, `배경 유지(원본)` 토글, `누끼 다시 따기` |
 | 한 줄 메모 | 등원룩 · 하원룩 · 나들이 등 태그를 날짜 아래에 표시 |
@@ -101,25 +101,28 @@ js/app.js               상태·이벤트·편집 시트·저장/내보내기 ·
 js/share.js             가족 공유(Firebase RTDB REST) · 720px 압축 · 암호문 저장 · 링크
 js/crypto.js            링크 열쇠 · AES-256-GCM 암호화/복호화 (Web Crypto)
 js/poster.js            포스터 렌더러(화면 표시와 PNG 내보내기 공용)
-js/cutout.js            온디바이스 누끼(MediaPipe) + 마스크 정리/자동 크롭
+js/cutout.js            온디바이스 고화질 누끼(RMBG-1.4 · onnxruntime-web) + 마스크 정리/자동 크롭
 js/db.js                IndexedDB 저장소 · 백업
 js/holidays.js          양력 공휴일
 sw.js                   서비스워커(앱 셸 캐시, 엔진/모델 캐시)
 manifest.webmanifest    PWA 매니페스트
-assets/lib/             @mediapipe/tasks-vision (자체 호스팅, wasm 포함)
-assets/models/          deeplab_v3.tflite (인물 분할 모델)
+assets/lib/ort/         onnxruntime-web (자체 호스팅, wasm 포함)
+assets/models/rmbg/     RMBG-1.4 fp16 ONNX (고화질 인물 알파 매팅 모델)
 assets/icon-*.png       앱 아이콘(192/512/maskable)
 screenshots/            검증 스크린샷 · e2e-report.json
 ```
 
 ## 구현 메모
 
-- **누끼 방식**: `@imgly/background-removal`(ONNX, 모델 80MB+) 대신 MediaPipe Tasks Vision을 선택.
-  헤드리스 Chromium에서 GPU delegate로 **사진 1장 2.5~3초**(첫 모델 로드 포함 5초 내외), 모델 2.8MB로 가볍고
-  오프라인 캐시가 쉬움. `selfie_segmenter`(0.25MB)보다 `deeplab_v3`의 인물 경계(머리카락·어두운 배경)가 깔끔해 채택.
-- 누끼 후 알파 마스크에서 **가장 큰 연결 요소만 남기고 2px 팽창** → 주변 잔여물 제거, 이후 알파 경계를 부드럽게.
+- **누끼 방식**: **RMBG-1.4**(briaai, ISNet 기반 알파 매팅) fp16 ONNX + `onnxruntime-web` WASM.
+  이전 버전의 MediaPipe `deeplab_v3`는 경계가 뭉개지고 배경색 테두리(halo)가 크게 남아 교체했다.
+  GitHub Pages는 COOP/COEP 헤더를 못 주므로 `SharedArrayBuffer` 멀티스레드가 막힌다 → **처음부터 싱글스레드(`numThreads=1`) WASM**으로만 돈다(폴백 시도 없음).
+  모델(88MB)·wasm(12MB)은 같은 출처에서 자체 호스팅하고 서비스워커가 `ootd-heavy-*` 캐시에 보관한다. **최초 1회만** 내려받고 이후엔 즉시.
+- 모델 입력은 1024×1024 고정. 전처리는 `(x/255 - 0.5)` 채널 정규화, 출력은 이미 시그모이드된 알파.
+- 후처리: 알파 대비 리맵(0.06~0.88) → 작은 구멍(면적 0.4% 이하)만 메우기 → 2px 코어 불투명 고정 →
+  24px 축소본 기반 **테두리 색 디컨태미네이션**(배경색 halo 제거) → 투명 여백 자동 크롭.
 - 화면과 PNG는 **같은 `drawPoster()`** 로 그려 WYSIWYG. 달마다 주 수(5·6주)에 맞춰 포스터 높이가 달라짐.
-- 용량이 부담되면 `assets/lib/wasm/vision_wasm_nosimd_internal.*`(9.3MB)를 지워도 됩니다(SIMD 미지원 구형 브라우저만 영향).
+- 용량이 부담되면 `assets/models/rmbg/`(88MB)는 그대로 두고, 첫 사용 전에만 데이터를 아끼고 싶을 때 Wi-Fi에서 한 번 열어 두면 된다(이후 캐시).
 
 ## 검증 결과
 

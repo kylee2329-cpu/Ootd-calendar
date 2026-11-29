@@ -8,7 +8,7 @@ import {
 import * as db from './db.js';
 import * as cloud from './share.js';
 import { holidaysFor } from './holidays.js';
-import { preparePhoto, removeBackground, warmup } from './cutout.js';
+import { preparePhoto, removeBackground, warmupIfCached } from './cutout.js';
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
@@ -575,7 +575,7 @@ async function openEditor(day) {
 
   openSheet('editor');
   refreshEditorPreview();
-  warmup();
+  warmupIfCached();
 }
 
 function updateSliderOutputs() {
@@ -665,7 +665,7 @@ async function applyOriginalMode() {
 
 async function runCut() {
   if (!draft.orig) { toast('먼저 사진을 골라주세요'); return; }
-  edBusy(true, '누끼 엔진 준비 중…', 0.04);
+  edBusy(true, '고화질 누끼 엔진 준비 중…', 0.04);
   try {
     const res = await removeBackground(draft.orig, {
       onProgress: (label, ratio) => edBusy(true, label, ratio),
@@ -680,7 +680,9 @@ async function runCut() {
     console.error(err);
     draft.mode = 'original';
     $('#ed-original').checked = true;
-    toast('이 사진은 자동 누끼가 어려워 배경을 유지했어요');
+    toast(err && err.code === 'engine_load'
+      ? '고화질 누끼 모델을 불러오지 못했어요. 인터넷 연결 확인 후 다시 시도해 주세요'
+      : '이 사진은 자동 누끼가 어려워 배경을 유지했어요');
   } finally {
     edBusy(false);
     refreshEditorPreview();
@@ -1108,6 +1110,8 @@ function registerServiceWorker() {
     navigator.serviceWorker
       .register('./sw.js', { updateViaCache: 'none' })
       .catch((e) => console.warn('SW 등록 실패', e));
+    // 누끼 모델(수십 MB)이 브라우저 저장소 정리로 날아가지 않게
+    navigator.storage?.persist?.().catch(() => {});
   };
   if (document.readyState === 'complete') register();
   else window.addEventListener('load', register, { once: true });
