@@ -627,6 +627,8 @@ function edBusy(on, label, ratio) {
   } else {
     bar.hidden = true;
   }
+  // 처리 중엔 '사진 바꾸기'를 감춘다 (진행률 문구와 겹치고, 중간에 사진이 바뀌면 엉키기 때문)
+  if (on) $('#ed-repick').hidden = true;
   $('#ed-save').disabled = on;
   $('#ed-save').style.opacity = on ? 0.5 : 1;
   render();
