@@ -2,7 +2,7 @@
    sw.js — 앱 셸은 캐시 우선, 누끼 엔진/모델은 처음 받은 뒤 캐시
    Firebase RTDB(*.firebaseio.com)는 절대 캐시하지 않고 네트워크 직통
    =========================================================== */
-const VERSION = 'v2.0.0';
+const VERSION = 'v2.0.1';
 const SHELL_CACHE = `ootd-shell-${VERSION}`;
 const HEAVY_CACHE = `ootd-heavy-${VERSION}`;
 
@@ -41,10 +41,7 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
-    const keys = await caches.keys();
-    await Promise.all(keys
-      .filter((k) => k.startsWith('ootd-') && k !== SHELL_CACHE && k !== HEAVY_CACHE)
-      .map((k) => caches.delete(k)));
+    await dropOldCaches();
     await self.clients.claim();
   })());
 });
@@ -54,9 +51,23 @@ const isHeavy = (path) => /\/assets\/(lib|models)\//.test(path);
 const isCloud = (url) => /(^|\.)firebaseio\.com$/i.test(url.hostname)
   || /(^|\.)firebasedatabase\.app$/i.test(url.hostname);
 
+/* 구버전 캐시 정리 — activate 때 지우고, 교체 직후 늘 쓰던 구워커가
+   다시 만들어 버리는 경우까지 잡기 위해 이 워커의 첫 요청에서 한 번 더 지운다 */
+async function dropOldCaches() {
+  const keys = await caches.keys();
+  await Promise.all(keys
+    .filter((k) => k.startsWith('ootd-') && k !== SHELL_CACHE && k !== HEAVY_CACHE)
+    .map((k) => caches.delete(k)));
+}
+let sweptOnFetch = false;
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
+  if (!sweptOnFetch) {
+    sweptOnFetch = true;
+    event.waitUntil(dropOldCaches().catch(() => {}));
+  }
   const url = new URL(req.url);
   if (isCloud(url)) return; // 네트워크 직통
   if (url.origin !== self.location.origin) return; // 그 밖의 외부 요청도 건드리지 않는다
