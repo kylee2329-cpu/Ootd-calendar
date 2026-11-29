@@ -2,7 +2,7 @@
    sw.js — 앱 셸은 캐시 우선, 누끼 엔진/모델은 처음 받은 뒤 캐시
    Firebase RTDB(*.firebaseio.com)는 절대 캐시하지 않고 네트워크 직통
    =========================================================== */
-const VERSION = 'v2.0.3';
+const VERSION = 'v2.0.4';
 const SHELL_CACHE = `ootd-shell-${VERSION}`;
 const HEAVY_CACHE = `ootd-heavy-${VERSION}`;
 
@@ -20,9 +20,9 @@ const SHELL = [
   './js/db.js',
   './js/holidays.js',
   './manifest.webmanifest',
-  './assets/icon-192.png',
-  './assets/icon-512.png',
-  './assets/favicon.png',
+  './assets/icon-192.png?v=2',
+  './assets/icon-512.png?v=2',
+  './assets/favicon.png?v=2',
 ];
 
 self.addEventListener('install', (event) => {
